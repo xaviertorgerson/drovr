@@ -798,6 +798,24 @@ def own_id(task_id):
     return task_id
 
 
+def start_point(top):
+    """Where a new task's branch starts: the repo's default branch as it is on the remote now. The person's checkout is
+    only as new as their last pull, and other tasks' pull requests are merged on GitHub meanwhile. Their own copy of
+    that branch where it is checked out and ahead (commits not pushed, or a fork kept up to date from elsewhere). With
+    no remote, or none that answers, what is checked out."""
+    git = lambda *args, **k: sh("git", *args, check=False, cwd=top, **k)
+    try:  # set-head too: the pointer is made once, at the clone, and a fetch doesn't move it when the default changes
+        got = git("fetch", "-q", "origin", timeout=60).returncode == 0 and git("remote", "set-head", "origin", "--auto", timeout=60).returncode == 0
+    except subprocess.TimeoutExpired:  # no network, or it waits for a password
+        got = False
+    if not got:
+        print("drovr: starting from what is checked out: the remote's default branch could not be read", file=sys.stderr)
+        return "HEAD"
+    main = git("rev-parse", "--abbrev-ref", "origin/HEAD").stdout.strip()
+    ahead = git("merge-base", "--is-ancestor", main, "HEAD").returncode == 0
+    return "HEAD" if ahead and main == "origin/" + git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() else main
+
+
 def cmd_new(a):
     repo = Path(a.repo).resolve()
     top = sh("git", "rev-parse", "--show-toplevel", cwd=repo).stdout.strip()
@@ -809,11 +827,19 @@ def cmd_new(a):
         sys.exit(f"drovr: could not record that Claude Code trusts {top}: {why}")
     wt = WORKTREES / Path(top).name / task_id
     wt.parent.mkdir(parents=True, exist_ok=True)
-    sh("git", "worktree", "add", "-q", "-b", a.branch or settings()["prefix"] + task_id, str(wt), cwd=top)
+    sh("git", "worktree", "add", "-q", "--no-track", "-b", a.branch or settings()["prefix"] + task_id, str(wt), a.start or start_point(top), cwd=top)
     task = {"id": task_id, "name": a.name, "repo": top, "worktree": str(wt), "created": now(),
             "guidance": a.guidance or "", "allow": sorted(set(a.allow or []) | {k for k in SWITCHES if settings()[k]}), "agents": [], "prs": [], "status": None}
     save(task)
-    start_agent(task, "author", a.prompt, a.model, kind=a.agent, effort=a.effort)
+    try:
+        start_agent(task, "author", a.prompt, a.model, kind=a.agent, effort=a.effort)
+    except SystemExit:  # nothing ran in it: undone, or the same command could never be tried again
+        if not load(task_id)["agents"]:
+            branch = sh("git", "rev-parse", "--abbrev-ref", "HEAD", cwd=wt).stdout.strip()
+            sh("git", "worktree", "remove", "--force", str(wt), cwd=top, check=False)
+            sh("git", "branch", "-D", branch, cwd=top, check=False)
+            (TASKS / f"{task_id}.json").unlink(missing_ok=True)
+        raise
     print(task_id)
 
 
@@ -3799,6 +3825,7 @@ def main():
     s = sub.add_parser("new", help="create a task: worktree, author agent, record")
     s.add_argument("name"); s.add_argument("prompt", nargs="?")
     s.add_argument("--repo", default="."); s.add_argument("--branch"); s.add_argument("--model"); s.add_argument("--effort")
+    s.add_argument("--from", dest="start", metavar="COMMIT", help="what its branch starts from (default: the remote's default branch, as it is now)")
     s.add_argument("--agent", choices=AGENTS, help="what the author runs (default: the agent setting)")
     s.add_argument("--guidance", "-g", help="anything special about this task, in plain words")
     s.add_argument("--allow", action="append", choices=SWITCHES, help="what may happen on this task without you (repeatable)")

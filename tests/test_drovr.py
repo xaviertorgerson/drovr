@@ -27,6 +27,8 @@ elif a[:2] == ["pr", "view"]:
     say(w["head"] if ".headRefOid" in a else {"isDraft": False, "statusCheckRollup": w.get("checks", []), "baseRefName": w["base"], "title": " A title ", "state": "OPEN", "headRefOid": w["head"]})
 elif a[:2] == ["pr", "diff"]: say("diff --git a/f b/f")
 elif ".default_branch" in a: say("main")
+elif a[0] == "ls": say({"terminals": []})
+elif a[0] == "run": sys.exit(1) if w.get("down") else say({"address": "t9"})
 '''
 OID = "a" * 40
 
@@ -260,6 +262,48 @@ class NoTask(Case):
         self.assertEqual(self.drovr("show", "a")[2], "drovr: no task 'a'\nThe tasks here: none")
         self.task(adopted=True, agents=[])
         self.assertEqual(self.drovr("close", "a")[0], 0)
+
+
+class New(Case):
+    """drovr new, in a real repo."""
+
+    def setUp(self):
+        super().setUp()
+        t, self.env["HOME"] = self.tmp, str(self.tmp)
+        self.env["DROVR_WORKTREES"] = str(t / "wt")
+        (t / ".claude.json").write_text("{}")
+        self.env["GIT_CONFIG_GLOBAL"] = str(t / "gitconfig")
+        (t / "gitconfig").write_text("[init]\n\tdefaultBranch = main\n[user]\n\tname = t\n\temail = t@example.test\n")
+        git = lambda *args, cwd=t: subprocess.run(["git", *args], cwd=cwd, env=self.env, check=True, capture_output=True, text=True).stdout.strip()
+        self.git = git
+        git("init", "--bare", "top.git"); git("clone", "top.git", "other")
+        git("commit", "--allow-empty", "-m", "one", cwd=t / "other"); git("push", "origin", "HEAD:main", cwd=t / "other")
+        git("clone", "top.git", "mine")
+
+    def test_a_task_starts_from_what_was_merged_since_not_from_an_old_checkout(self):
+        t, git = self.tmp, self.git
+        git("checkout", "-b", "something-else", cwd=t / "mine")
+        git("commit", "--allow-empty", "-m", "merged since", cwd=t / "other"); git("push", "origin", "HEAD:main", cwd=t / "other")
+        new = lambda name, *more: (self.drovr("new", name, "--repo", str(t / "mine"), "--agent", "claude", *more), git("log", "-1", "--format=%s", cwd=t / "wt/mine" / name))[1]
+        self.assertEqual(new("a"), "merged since")
+        self.assertEqual(new("b", "--from", "HEAD"), "one")
+        self.assertEqual(git("for-each-ref", "--format=%(upstream)", "refs/heads/a", cwd=t / "mine"), "")  # else a bare push goes to main
+        git("checkout", "main", cwd=t / "mine")
+        self.assertEqual(new("d"), "merged since")  # on the default branch, but behind it
+        git("pull", cwd=t / "mine"); git("commit", "--allow-empty", "-m", "mine, not pushed", cwd=t / "mine")
+        self.assertEqual(new("e"), "mine, not pushed")
+        git("checkout", "-b", "trunk", cwd=t / "other"); git("commit", "--allow-empty", "-m", "on trunk", cwd=t / "other")
+        git("push", "origin", "trunk", cwd=t / "other"); git("symbolic-ref", "HEAD", "refs/heads/trunk", cwd=t / "top.git")
+        self.assertEqual(new("f"), "on trunk")  # the remote's default branch is another one now
+        git("remote", "set-url", "origin", str(t / "gone.git"), cwd=t / "mine")
+        self.assertEqual(new("c"), "mine, not pushed")  # nothing to ask: what is checked out
+
+    def test_a_start_that_failed_can_be_tried_again(self):
+        new = lambda: self.drovr("new", "a", "--repo", str(self.tmp / "mine"), "--agent", "claude")[0]
+        self.world(down=True)
+        self.assertEqual(new(), 1)
+        self.world()
+        self.assertEqual(new(), 0)
 
 
 class Held(Case):
