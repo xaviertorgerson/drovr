@@ -28,7 +28,12 @@ elif a[:2] == ["pr", "view"]:
 elif a[:2] == ["pr", "diff"]: say("diff --git a/f b/f")
 elif ".default_branch" in a: say("main")
 elif a[0] == "ls": say({"terminals": []})
-elif a[0] == "run": sys.exit(1) if w.get("down") else say({"address": "t9"})
+elif a[0] == "run":
+    if "--session-id" in a:  # Claude Code writes its log at the first message
+        log = os.path.join(os.environ["HOME"], ".claude/projects/x", a[a.index("--session-id") + 1] + ".jsonl")
+        os.makedirs(os.path.dirname(log), exist_ok=True); open(log, "w").close()
+    sys.exit(1) if w.get("down") and w["down"] in " ".join(a) else say({"address": "t9"})
+elif a[:2] == ["issue", "list"]: say([{"number": n, "title": f"Thing {n}", "url": f"https://example.test/o/r/issues/{n}"} for n in w["issues"]])
 '''
 OID = "a" * 40
 
@@ -265,7 +270,7 @@ class NoTask(Case):
 
 
 class New(Case):
-    """drovr new, in a real repo."""
+    """drovr new and drovr issues, in a real repo."""
 
     def setUp(self):
         super().setUp()
@@ -300,10 +305,27 @@ class New(Case):
 
     def test_a_start_that_failed_can_be_tried_again(self):
         new = lambda: self.drovr("new", "a", "--repo", str(self.tmp / "mine"), "--agent", "claude")[0]
-        self.world(down=True)
+        self.world(down="run")
         self.assertEqual(new(), 1)
         self.world()
         self.assertEqual(new(), 0)
+
+
+    def test_each_labelled_issue_gets_one_task_and_only_so_many_at_once(self):
+        tasks = lambda: {t["issue"].split("/")[-1]: t for f in (self.tmp / "state/tasks").glob("*.json") if "issue" in (t := json.loads(f.read_text()))}
+        go = lambda: self.drovr("issues", "--repo", str(self.tmp / "mine"), "--agent", "claude", "--max", "2")
+        self.drovr("new", "mine", "--repo", str(self.tmp / "mine"), "--agent", "claude")  # not from an issue: takes no place
+        self.world(issues=[9, 3, 5], down="issue #3")
+        code, _, err = go()
+        self.assertEqual((code, sorted(tasks()), "#3: " in err), (1, ["5"], True))  # 3 can't start, and 5 does all the same
+        self.world(issues=[9, 3, 5])
+        code, out, err = go()
+        self.assertEqual((code, sorted(tasks()), out.splitlines()[-1]), (0, ["3", "5"], "1 more waiting: 2 at a time (--max)"), err)
+        self.assertEqual(tasks()["3"]["agents"][0]["first_from"], "the orchestrator")
+        self.assertIn("gh issue view 3", self.asked("hc", "run")[-1][-1])
+        (self.tmp / "state/tasks/3-thing-3.json").unlink()  # closed: its place goes to the next, and it isn't started over
+        go()
+        self.assertEqual(sorted(tasks()), ["5", "9"])
 
 
 class Held(Case):

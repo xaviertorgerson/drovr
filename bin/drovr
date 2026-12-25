@@ -841,6 +841,41 @@ def cmd_new(a):
             (TASKS / f"{task_id}.json").unlink(missing_ok=True)
         raise
     print(task_id)
+    return task_id
+
+
+def cmd_issues(a):
+    """Start a task for each open issue with the label that never had one, oldest first, up to --max of them open at
+    once. The label is the word to start, and what the issue says goes to an agent: on a public repo, let no issue
+    template put it on. Safe to run again and again, from a timer too."""
+    top = sh("git", "rev-parse", "--show-toplevel", cwd=a.repo).stdout.strip()
+    found = json.loads(sh("gh", "issue", "list", "--label", a.label, "--state", "open", "--limit", "200", "--json", "number,title,url", cwd=top, timeout=60).stdout)
+    book = STATE / "issues.json"  # every issue that had a task, so one closed without merging isn't started over
+    had = read_json(book) or {}
+    todo = sorted((i for i in found if i["url"] not in had), key=lambda i: i["number"])
+    room, failed = a.max - sum(1 for t in all_tasks() if t.get("issue") and t["repo"] == top), []
+    # The brief is drovr's, not a conversation the person is having with the agent: so the orchestrator takes the
+    # steps its switches allow from the start (see refresh).
+    os.environ["DROVR_FROM"] = "orchestrator"
+    for i in todo[:max(room, 0)]:
+        n, name = i["number"], f"{i['number']} {i['title']}"
+        if (TASKS / f"{slug(name)}.json").exists():  # another repo's issue of the same number and title
+            name = f"{n} {Path(top).name} {i['title']}"
+        prompt = (f"Do issue #{n} of this repository: {i['title']}\n\nRead it first: gh issue view {n} --comments\n"
+                  f"Put \"Closes #{n}\" in the pull request's description.")
+        try:
+            task_id = cmd_new(argparse.Namespace(repo=top, name=name, prompt=prompt, branch=None, start=None, model=None,
+                                                 effort=None, agent=a.agent, guidance=None, allow=a.allow))
+        except SystemExit as e:  # one that can't start doesn't hold up the rest; tried again next time
+            failed.append(f"#{n}: {e}")
+            continue
+        update(task_id, lambda t: t.update(issue=i["url"]))
+        with locked():
+            write_json(book, {**(read_json(book) or {}), i["url"]: now()})
+    if (left := len(todo) - max(room, 0)) > 0:
+        print(f"{left} more waiting: {a.max} at a time (--max)")
+    if failed:
+        sys.exit("\n".join(failed))
 
 
 def cmd_adopt(a):
@@ -3830,6 +3865,11 @@ def main():
     s.add_argument("--guidance", "-g", help="anything special about this task, in plain words")
     s.add_argument("--allow", action="append", choices=SWITCHES, help="what may happen on this task without you (repeatable)")
     s.set_defaults(fn=cmd_new)
+
+    s = sub.add_parser("issues", help="start a task for each GitHub issue with a label that never had one")
+    s.add_argument("--repo", default="."); s.add_argument("--label", default="ready"); s.add_argument("--max", type=int, default=3, help="how many of them open at once")
+    s.add_argument("--agent", choices=AGENTS); s.add_argument("--allow", action="append", choices=sorted(allowed()), help="as for drovr new")
+    s.set_defaults(fn=cmd_issues)
 
     s = sub.add_parser("send", help="write to one of a task's agents, optionally passing on another's last reply")
     s.add_argument("task"); s.add_argument("role"); s.add_argument("text", nargs="?")

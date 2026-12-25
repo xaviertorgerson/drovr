@@ -20,6 +20,7 @@ A task is a worktree plus its agents (an author, often a reviewer).
 
 ```
 drovr new "Add hold button" "prompt for the author" --repo ~/code/app   # starts from the default branch as it is on GitHub now (--from HEAD: from what you have checked out)
+drovr issues --repo ~/code/app   # a task for each GitHub issue labelled "ready" that never had one, three open at a time
 drovr add add-hold-button reviewer "prompt for the reviewer"
 drovr orchestrator   # brings drovr up: the watcher that refreshes status, and an agent that takes the steps your guidance allows
 drovr ls             # tasks by repo, with what each needs
