@@ -46,7 +46,7 @@ STATUS_SCHEMA = {
     "required": ["ask", "next", "step", "summary", "reviews", "ready", "prs"],
     "properties": {
         "ask": {"type": "string"},
-        "step": {"type": "string", "enum": ["review", "other"]},
+        "step": {"type": "string", "enum": ["review", "question", "other"]},
         "ready": {"type": "boolean"},
         "next": {"type": "string", "enum": ["you", "orchestrator", "author", "reviewer", "nobody"]},
         "summary": {"type": "string"},
@@ -61,6 +61,7 @@ STATUS_SCHEMA = {
 DEFAULTS = {
     "review": False,     # new tasks start with the review loop switched on
     "merge": False,      # new tasks start with the orchestrator allowed to merge
+    "decide": False,     # new tasks start with the orchestrator answering what is easy to undo
     "method": "squash",  # how it merges: squash, merge or rebase
     "cycles": 4,         # review rounds in a row without the person before they are flagged anyway
     "prefix": "",        # put before a new task's branch name, for example "yourname/"
@@ -75,6 +76,7 @@ DEFAULTS = {
     "summary_model": "", "summary_effort": "",
 }
 JOBS = ("agent", "orchestrator", "summary")
+SWITCHES = ("review", "merge", "decide")  # what a task may do without the person (see allowed)
 AGENTS = ("codex", "claude")
 # Codex started by drovr. Its update offer is a question on screen at start, which nobody is there to answer when
 # drovr brings agents back after a reboot; updating stays the person's, done outside drovr.
@@ -135,6 +137,10 @@ def allowed():
                  "Do not delete branches. In a stack, merge the bottom one; then have the author point the next pull request at the "
                  "default branch, rebase it so it no longer carries the merged commits, resolve any conflicts and push. It is then "
                  "merged in turn, and reviewed again first only if conflicts made the author change it.",
+        "decide": "If an agent asks a question or faces a choice that is easy to undo, the orchestrator answers it: the agent's own pick, unless "
+                  "my guidance or what I said about this task points another way. It has the agent note the choice in the pull request, so I can "
+                  "change it. These still come to me: what can't be undone, spends money, touches real users or their data, needs a login or a key, "
+                  "or is a matter of how something looks, sounds or feels; and any permission prompt an agent is blocked on.",
     }
 
 
@@ -364,7 +370,7 @@ def involve(allow):
     return "\n".join([
         "- " + (s["review"] if "review" in allow else "When the author finishes a piece of work, that comes to me."),
         "- " + (s["merge"] if "merge" in allow else "I merge. Nobody else does."),
-        "- If an agent asks a question, wants approval, or faces a design choice, that comes to me."])
+        "- " + (s["decide"] if "decide" in allow else "If an agent asks a question, wants approval, or faces a design choice, that comes to me.")])
 
 
 def models_line():
@@ -383,8 +389,8 @@ def guidance(task, everything=True):
     mine = guide_sections(guide_file()[1])
     part = lambda title, *texts: f"## {title}\n" + "\n".join(t for t in texts if t)
     rules = (involve(task.get("allow") or []) if task is not None else
-             "- Reviewing without me and merging follow each task's own switches: `drovr guide <task>` shows a task's.\n"
-             "- If an agent asks a question, wants approval, or faces a design choice, that comes to me.")
+             "- Reviewing without me, merging and answering agents' questions follow each task's own switches: `drovr guide <task>` shows a task's.\n"
+             "- Where a task's switch for questions is off: if an agent asks one, wants approval, or faces a design choice, that comes to me.")
     task = task or {}
     extra = mine["involve"] and "Also, from the person (where these disagree with the lines above, the lines above win):\n" + mine["involve"]
     parts = [part("When to involve me", rules, extra)]
@@ -805,7 +811,7 @@ def cmd_new(a):
     wt.parent.mkdir(parents=True, exist_ok=True)
     sh("git", "worktree", "add", "-q", "-b", a.branch or settings()["prefix"] + task_id, str(wt), cwd=top)
     task = {"id": task_id, "name": a.name, "repo": top, "worktree": str(wt), "created": now(),
-            "guidance": a.guidance or "", "allow": sorted(set(a.allow or []) | {k for k in ("review", "merge") if settings()[k]}), "agents": [], "prs": [], "status": None}
+            "guidance": a.guidance or "", "allow": sorted(set(a.allow or []) | {k for k in SWITCHES if settings()[k]}), "agents": [], "prs": [], "status": None}
     save(task)
     start_agent(task, "author", a.prompt, a.model, kind=a.agent, effort=a.effort)
     print(task_id)
@@ -859,7 +865,7 @@ def cmd_adopt(a):
     else:
         task_id = own_id(task_id)
         task = {"id": task_id, "name": a.name, "repo": top, "worktree": cwd, "created": now(), "adopted": True,
-                "guidance": a.guidance or "", "allow": [k for k in ("merge", "review") if settings()[k]], "prs": [], "status": None,
+                "guidance": a.guidance or "", "allow": [k for k in SWITCHES if settings()[k]], "prs": [], "status": None,
                 "agents": [agent]}
         save(task)
     # A session that another agent started shows under that agent, with no tab; one in a tab already stays there.
@@ -1443,8 +1449,11 @@ def refresh(task_id, settle, tries=2, force=False):
     last = max(asks, key=lambda m: _epoch(m["ts"] or ""))["from"] if asks else None
     said = max((_epoch(m["ts"] or "") for m in asks if m["from"] == "person"), default=0)
     # Except the review loop's own hand-offs where the person has switched it on: work to the reviewer and findings
-    # back are what the switch is for, and push no plan of the orchestrator's into the conversation.
-    loop = "review" in (task.get("allow") or []) and status.get("step") == "review"
+    # back are what the switch is for, and push no plan of the orchestrator's into the conversation. The same for an
+    # agent's question, where the orchestrator answers those.
+    loop = {"review": "review", "question": "decide"}.get(status.get("step")) in (task.get("allow") or [])
+    if status.get("step") == "question" and ": blocked" in states:  # a permission prompt, whatever the reading called it
+        loop, status["next"] = False, "you"
     held_loop = status["next"] == "orchestrator" and last == "person" and loop  # woken for the hand-off alone
     # Nor while they have just told the orchestrator to carry on (cmd_continue): that is them handing it the step.
     if status["next"] == "orchestrator" and last == "person" and not loop and not (task.get("status") or {}).get("released"):
@@ -1722,7 +1731,7 @@ def cmd_guidance(a):
     st = settings()
     if a.json:
         print(json.dumps({"sections": guide_sections(text), "text": text.strip(), "default": not mine.exists(),
-                          "drovr": {"involve": involve([k for k in ("review", "merge") if st[k]]), "how": HOW, "models": models_line()}}))
+                          "drovr": {"involve": involve([k for k in SWITCHES if st[k]]), "how": HOW, "models": models_line()}}))
     else:
         print(guidance(None))
 
@@ -3792,7 +3801,7 @@ def main():
     s.add_argument("--repo", default="."); s.add_argument("--branch"); s.add_argument("--model"); s.add_argument("--effort")
     s.add_argument("--agent", choices=AGENTS, help="what the author runs (default: the agent setting)")
     s.add_argument("--guidance", "-g", help="anything special about this task, in plain words")
-    s.add_argument("--allow", action="append", choices=["review", "merge"], help="what may happen on this task without you (repeatable)")
+    s.add_argument("--allow", action="append", choices=SWITCHES, help="what may happen on this task without you (repeatable)")
     s.set_defaults(fn=cmd_new)
 
     s = sub.add_parser("send", help="write to one of a task's agents, optionally passing on another's last reply")
@@ -3818,9 +3827,9 @@ def main():
     s.add_argument("--agent", choices=AGENTS, help="what it runs (default: the agent setting)")
     s.set_defaults(fn=cmd_add)
 
-    s = sub.add_parser("allow", help="switch on what may happen on a task without you: review (the review loop), merge")
-    s.add_argument("task"); s.add_argument("what", nargs="+", choices=["review", "merge"]); s.add_argument("--off", action="store_true"); s.set_defaults(fn=cmd_allow)
-    s = sub.add_parser("set", help="your settings: review and merge (on/off, for new tasks), method (squash/merge/rebase), cycles (review rounds without you), agent/orchestrator/summary (codex/claude) and each one's _model and _effort (see drovr models; \"\" for the tool's default)")
+    s = sub.add_parser("allow", help="switch on what may happen on a task without you: review (the review loop), merge, decide (questions easy to undo)")
+    s.add_argument("task"); s.add_argument("what", nargs="+", choices=SWITCHES); s.add_argument("--off", action="store_true"); s.set_defaults(fn=cmd_allow)
+    s = sub.add_parser("set", help="your settings: review, merge and decide (on/off, for new tasks), method (squash/merge/rebase), cycles (review rounds without you), agent/orchestrator/summary (codex/claude) and each one's _model and _effort (see drovr models; \"\" for the tool's default)")
     s.add_argument("key", nargs="?"); s.add_argument("value", nargs="?"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_set)
     s = sub.add_parser("startup", help="whether drovr starts at login, and at boot before anyone logs in: show, or login/boot on/off")
     s.add_argument("what", nargs="?", choices=["login", "boot"]); s.add_argument("value", nargs="?", choices=["on", "off"])

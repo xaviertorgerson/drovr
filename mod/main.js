@@ -1810,7 +1810,7 @@ export default class Tasks extends View {
                 .child(doing === step[0] ? DOING[doing] : step[1]))))
             // In a narrow sidebar the words go to a line of their own, not off its edge.
             .child(h_flex().pl(16).pr(4).pt(4).gap_x(10).gap_y(4).flex_wrap().items_center()
-              .child(h_flex().flex_none().gap(10).items_center().child(toggle("review", "auto review")).child(toggle("merge", "may merge")))
+              .child(h_flex().flex_none().gap(10).items_center().child(toggle("review", "auto review")).child(toggle("merge", "may merge")).child(toggle("decide", "answers questions")))
               .child(h_flex().flex_none().ml_auto().gap(10).items_center()
                 .when(away.length > 0, (x) => x.child(quiet(`back-${t.key}`, doing === "resume" ? DOING.resume : `resume ${away.length > 1 ? `${away.length} agents` : away[0].role}`, c.accent, (cx) => this.act(t, "resume", cx))))
                 .child(quiet(`pin-${t.key}`, t.pinned ? "unpin" : "pin", c.dim, (cx) => this.act(t, "pin", cx, ...(t.pinned ? ["--off"] : []))))
@@ -2050,6 +2050,7 @@ export default class Tasks extends View {
           .child(group("New tasks",
             flip("review", ["Review on its own", differs("review") ? "differs" : "a reviewer looks at each change before it comes to you"]),
             flip("merge", ["May merge", differs("merge") ? "differs" : "once its review passes and checks are green"]),
+            flip("decide", ["Answers questions", differs("decide") ? "differs" : "only what is easy to undo; the rest comes to you"]),
             row("Merge by", differs("method") ? "differs" : null, seg(`set-method-${id}`, methods, val("method"), (o, cx) => setAll("method", o, cx))),
             row("Review rounds without you", differs("cycles") ? "differs" : "before it asks you",
               ((cs) => step(`set-cycles-${id}`, val("cycles"), 1, 20, (n, cx) => setAll("cycles", n, cx), cs.length ? Math.min(...cs) : undefined, cs.length ? Math.max(...cs) : undefined))(

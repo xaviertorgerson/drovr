@@ -56,11 +56,11 @@ If you would rather it came back by itself, `./install service` runs the watcher
 
 ## Guidance, review and merging
 
-By default every finished piece of work comes to you. Per task you can switch on the review loop (`drovr allow <task> review`) and merging (`drovr allow <task> merge`); `--off` switches back. The panel has the same two switches.
+By default every finished piece of work comes to you. Per task you can switch on the review loop (`drovr allow <task> review`), merging (`drovr allow <task> merge`), and having the orchestrator answer agents' questions that are easy to undo (`drovr allow <task> decide`); `--off` switches back. The panel has the same three switches.
 
 When the orchestrator may merge, it does so through `drovr merge`. By squash or merge commit the message is the pull request's title and nothing else; a rebase keeps each commit's own message.
 
-How you work is plain text in `~/.config/drovr/guidance.md`, in three sections (start from [`prompts/guidance.md`](../prompts/guidance.md)), also editable in the panel's settings. drovr adds its own part: when you're involved, from each task's review and merge switches, and how the work is done. Add something for one task with `drovr guide <task> "..."`.
+How you work is plain text in `~/.config/drovr/guidance.md`, in three sections (start from [`prompts/guidance.md`](../prompts/guidance.md)), also editable in the panel's settings. drovr adds its own part: when you're involved, from each task's switches, and how the work is done. Add something for one task with `drovr guide <task> "..."`.
 
 Guidance is read by a model, so it steers but does not guarantee. Protect anything that must not happen (such as merging) where it is enforced, for example with branch protection.
 
@@ -70,7 +70,7 @@ Guidance is read by a model, so it steers but does not guarantee. Protect anythi
 
 | Key | Default | What it sets |
 | --- | --- | --- |
-| `review`, `merge` | `off` | What new tasks start with |
+| `review`, `merge`, `decide` | `off` | What new tasks start with |
 | `method` | `squash` | How the orchestrator merges: `squash`, `merge` or `rebase` |
 | `cycles` | `4` | Review rounds in a row without you before you are flagged anyway |
 | `prefix` | none | Put before a new task's branch name, for example `yourname/` |

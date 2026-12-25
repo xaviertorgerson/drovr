@@ -727,8 +727,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(400, {"error": "unknown action or task"})
                 extra = []
                 if verb == "allow":
-                    if body.get("what") not in ("review", "merge"):
-                        return self.reply(400, {"error": "allow review or merge"})
+                    if body.get("what") not in ("review", "merge", "decide"):
+                        return self.reply(400, {"error": "allow review, merge or decide"})
                     extra = [body["what"]] + (["--off"] if body.get("off") else [])
                 if verb == "pin" and body.get("off"):
                     extra = ["--off"]

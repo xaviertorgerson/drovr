@@ -540,7 +540,7 @@ function taskRow(t, showRepo) {
         return `<div class="controls primary"><button class="btn main" data-act="${first[0]}" data-task="${esc(t.id)}" ${first[0] !== "chat" ? off : ""}>${
           doing === first[0] ? `<span class="spin"></span> ${{ resume: "Resuming…", continue: "Continuing…" }[doing]}` : first[1]}</button>
           ${first[0] !== "chat" ? `<button class="btn" data-act="chat" data-task="${esc(t.id)}">Chat</button>` : ""}</div>
-        <div class="tiers"><span>${sw("review", "auto review")}${sw("merge", "may merge")}</span>
+        <div class="tiers"><span>${sw("review", "auto review")}${sw("merge", "may merge")}${sw("decide", "answers questions")}</span>
           <span class="quiet">${away.length ? `<button data-act="resume" data-task="${esc(t.id)}" ${off}>${doing === "resume" ? "Resuming…" : `resume ${away.length > 1 ? `${away.length} agents` : esc(away[0].role)}`}</button>` : ""}<button data-act="pin" data-off="${t.pinned ? 1 : ""}" data-task="${esc(t.id)}" ${off}>${t.pinned ? "unpin" : "pin"}</button>${live /* also a parked task's agents that a message woke: parking ends them again */ ? `<button data-act="park" data-task="${esc(t.id)}" ${off}>${doing === "park" ? "parking…" : "park"}</button>` : ""}${S.confirm?.task !== t.id ? `<button class="bad" data-act="close?" data-task="${esc(t.id)}">close…</button>`
             : S.confirm.checking ? `<button class="bad" disabled>checking…</button>` : "" /* the question below has taken its place */}</span></div>`;
       })()}

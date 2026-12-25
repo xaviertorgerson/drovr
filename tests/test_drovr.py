@@ -20,6 +20,8 @@ note(*a)
 def say(x): print(x if isinstance(x, str) else json.dumps(x))
 if a[0] == "read": say({"text": w["screen"]})
 elif a[0] == "get": say({"status": {"state": w["state"]}})
+elif a[0] == "ls": say({"terminals": []})
+elif a[0] == "exec": open(a[a.index("-o") + 1], "w").write(json.dumps({"ask": "x", "next": "orchestrator", "step": w["step"], "summary": "s", "reviews": [], "ready": False, "prs": []}))
 elif a[:2] == ["pr", "view"]:
     if "-q" not in a and "baseRefName,title" not in a: time.sleep(0.3); note("answered", "view")  # the whole pull request: slow, and says when it has answered
     say(w["head"] if ".headRefOid" in a else {"isDraft": False, "statusCheckRollup": w.get("checks", []), "baseRefName": w["base"], "title": " A title ", "state": "OPEN", "headRefOid": w["head"]})
@@ -33,7 +35,7 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.tmp / "bin").mkdir()
-        for name in ("hc", "gh"):
+        for name in ("hc", "gh", "codex"):
             (self.tmp / "bin" / name).write_text(STAND_IN)
             (self.tmp / "bin" / name).chmod(0o755)
         (self.tmp / "state" / "tasks").mkdir(parents=True)
@@ -273,6 +275,37 @@ class Held(Case):
         self.task(status={"ask": "Send it to review", "next": "orchestrator", "summary": "s", "updated": "t"})
         self.assertNotIn("held for the person", self.drovr("show", "a")[1])
         self.assertEqual(self.drovr("continue", "a")[0], 1)
+
+
+class Switches(Case):
+    """Who is next on a task the person briefed themselves: only what they switched on goes on without them."""
+
+    def next(self, step, *allow, state="idle"):
+        log = self.tmp / "log.jsonl"
+        log.write_text("".join(json.dumps({"timestamp": f"2026-01-01T00:00:0{i}Z", "type": r, "message": {"id": str(i), "role": r, "content": [{"type": "text", "text": t}],
+                                           "stop_reason": "end_turn"}}) + "\n" for i, (r, t) in enumerate([("user", "Add it"), ("assistant", "Red or blue?")])))
+        self.world(step=step, state=state)
+        self.task(repo="/", worktree=str(self.tmp), allow=list(allow))
+        t = json.loads((self.tmp / "state/tasks/a.json").read_text())
+        t["agents"] = [{**t["agents"][0], "log": str(log), "started": 0}]
+        (self.tmp / "state/tasks/a.json").write_text(json.dumps(t))
+        code, _, err = self.drovr("status", "a", "--force")
+        self.assertEqual((code, err), (0, ""))
+        return json.loads((self.tmp / "state/tasks/a.json").read_text())["status"]["next"]
+
+    def test_each_switch_lets_through_its_own_step_only(self):
+        for step, switch in (("question", "decide"), ("review", "review")):
+            self.assertEqual([self.next(step), self.next(step, switch), self.next(step, "merge")], ["you", "orchestrator", "you"], step)
+        self.assertEqual(self.next("other", "decide", "review", "merge"), "you")
+        self.assertEqual(self.next("question", "decide", state="blocked"), "you")  # a permission prompt
+
+    def test_the_guidance_follows_the_switch(self):
+        always, some = "faces a design choice, that comes to me", "easy to undo, the orchestrator answers it"
+        for allow, said, unsaid in (([], always, some), (["decide"], some, always)):
+            self.task(repo="/", worktree="/", allow=allow)
+            out = self.drovr("guide", "a")[1]
+            self.assertIn(said, out)
+            self.assertNotIn(unsaid, out)
 
 
 if __name__ == "__main__":
